@@ -9,6 +9,7 @@ import math
 import rclpy
 from rclpy.node import Node
 from nav_msgs.msg import Odometry
+from sensor_msgs.msg import LaserScan
 from geometry_msgs.msg import Twist
 
 
@@ -17,53 +18,73 @@ class RouteMapper(Node):
     def __init__(self):
         super().__init__('route_mapper')
 
-        # TODO 1: declarar os parâmetros com self.declare_parameter(nome, padrão).value:
-        #   waypoints (lista de floats, pares x, y no frame odom; padrão: quadrado de 6 m
-        #   [6.0, 0.0, 6.0, 6.0, 0.0, 6.0, 0.0, 0.0]), v_max = 0.3, w_max = 0.5,
-        #   tolerance = 0.10, k_lin = 0.5, k_ang = 1.5
-        self.v_max = self.w_max = self.tol = self.k_lin = self.k_ang = 0.0
+        self.waypoints = self.declare_parameter('waypoints', [6.0, 0.0, 6.0, 6.0, 0.0, 6.0, 0.0, 0.0]).value
+        self.v_max = self.declare_parameter('v_max', 0.3).value
+        self.w_max = self.declare_parameter('w_max', 0.5).value
+        self.tol = self.declare_parameter('tolerance', 0.10).value
+        self.k_lin = self.declare_parameter('k_lin', 0.5).value
+        self.k_ang = self.declare_parameter('k_ang', 1.5).value
 
-        # TODO 2: converter os waypoints em self.route, uma lista de tuplas (x, y)
-        self.route = []
+        self.route = [(self.waypoints[i], self.waypoints[i + 1]) for i in range(0, len(self.waypoints), 2)]
 
         self.idx = 0              # índice do ponto atual
         self.x = self.y = self.yaw = 0.0
         self.have_odom = False
         self.done = False
 
-        # TODO 3: assinar '/odom' (Odometry) chamando self.on_odom
+        self.create_subscription(Odometry, '/odom', self.on_odom, 10)
 
-        # TODO 4: criar o publisher de '/cmd_vel' (Twist) em self.cmd_pub
-        self.cmd_pub = None
+        self.create_subscription(LaserScan, '/scan', self.on_scan, 10)
 
-        # TODO 5: criar um timer de 0.1 s que chama self.step
+        self.cmd_pub = self.create_publisher(Twist, '/cmd_vel', 10)
+
+        self.create_timer(0.1, self.step)
 
     def on_odom(self, msg):
-        # TODO 3 (continuação): guardar self.x, self.y e self.yaw e marcar self.have_odom = True.
-        #   yaw a partir do quaternion q = msg.pose.pose.orientation:
-        #   math.atan2(2 * (q.w * q.z + q.x * q.y), 1 - 2 * (q.y * q.y + q.z * q.z))
-        pass
+        self.x = msg.pose.pose.position.x
+        self.y = msg.pose.pose.position.y
+        self.yaw = math.atan2(2 * (msg.pose.pose.orientation.w * msg.pose.pose.orientation.z + msg.pose.pose.orientation.x * msg.pose.pose.orientation.y),
+                              1 - 2 * (msg.pose.pose.orientation.y * msg.pose.pose.orientation.y + msg.pose.pose.orientation.z * msg.pose.pose.orientation.z))
+        self.have_odom = True
+
+    def on_scan(self, msg):
+        for range in msg.ranges:
+            if range < 0.3:
+                self.get_logger().info('Obstáculo detectado a menos de 0,3 m')
+                self.idx = len(self.route)  # Parar o robô
+                break
 
     def step(self):
         cmd = Twist()  # começa zerado = robô parado
 
-        # TODO 6: sem odometria ainda, ou com o percurso terminado (self.idx >= len(self.route)),
-        #   publicar cmd parado e sair (return). Avisar no log uma única vez (use self.done):
-        #   self.get_logger().info('Percurso concluído: salve o mapa agora')
+        if not self.have_odom:
+            # Ainda sem odometria: fica parado, mas o percurso não começou
+            self.cmd_pub.publish(cmd)
+            return
 
-        # TODO 7: calcular a distância até self.route[self.idx] (math.hypot) e o erro de rumo
-        #   (ângulo até o ponto menos self.yaw), normalizado com math.atan2(math.sin(e), math.cos(e)).
+        if self.idx >= len(self.route):
+            if not self.done:
+                self.get_logger().info('Percurso concluído: salve o mapa agora')
+                self.done = True
+            self.cmd_pub.publish(cmd)
+            return
 
-        # TODO 8: escolher a ação:
-        #   - dist < self.tol: avisar no log e passar ao próximo ponto (self.idx += 1)
-        #   - abs(erro) > 0.2 rad: girar no lugar, w = self.k_ang * erro
-        #   - senão: andar, v = self.k_lin * dist, corrigindo o rumo com w = self.k_ang * erro
-        #   Limite v a self.v_max e w a [-self.w_max, self.w_max] com min e max.
+        target_x, target_y = self.route[self.idx]
+        dist = math.hypot(target_x - self.x, target_y - self.y)
+        angle_to_target = math.atan2(target_y - self.y, target_x - self.x)
+        erro = math.atan2(math.sin(angle_to_target - self.yaw), math.cos(angle_to_target - self.yaw))
+
+        if dist < self.tol:
+            self.get_logger().info(f'Ponto {self.idx} atingido: ({target_x:.2f}, {target_y:.2f})')
+            self.idx += 1
+        elif abs(erro) > 0.2:
+            cmd.angular.z = max(-self.w_max, min(self.w_max, self.k_ang * erro))
+        else:
+            cmd.linear.x = min(self.v_max, self.k_lin * dist)
+            cmd.angular.z = max(-self.w_max, min(self.w_max, self.k_ang * erro))
 
         if self.cmd_pub is not None:
             self.cmd_pub.publish(cmd)
-
-    # TODO 9 (extensão): assinar '/scan' e não andar se algo estiver a menos de 0,3 m.
 
 
 def main(args=None):
