@@ -37,28 +37,26 @@ class ColorMasks(Node):
             self.declare_parameter(cor, limites)
         self.bridge = CvBridge()
 
-        # TODO 1: criar self.mask_pubs, um dicionário {cor: publisher de Image} com os tópicos
-        #   f'/vision/mask/{cor}' e fila de 10.
-        self.mask_pubs = {}
+        self.mask_pubs = {
+            cor: self.create_publisher(Image, f'/vision/mask/{cor}', 10) for cor in CORES_PADRAO
+        }
 
-        # TODO 2: assinar '/camera/image_raw' (Image) com qos_profile_sensor_data,
-        #   chamando self.on_image.
+        self.create_subscription(Image, '/camera/image_raw', self.on_image, qos_profile_sensor_data)
 
     def mascara(self, hsv, limites):
         """Devolve a máscara (uint8, 0 ou 255) dos pixels de hsv dentro dos limites."""
         h_min, s_min, v_min, h_max, s_max, v_max = limites
-        # TODO 3: se h_min <= h_max, um único cv2.inRange(hsv, mínimos, máximos).
-        #   Senão (vermelho), junte com cv2.bitwise_or duas faixas:
-        #   H de 0 até h_max  e  H de h_min até 179 (S e V iguais nas duas).
-        return np.zeros(hsv.shape[:2], np.uint8)
+        if h_min <= h_max:
+            return cv2.inRange(hsv, (h_min, s_min, v_min), (h_max, s_max, v_max))
+        else:
+            return cv2.bitwise_or(
+                cv2.inRange(hsv, (0, s_min, v_min), (h_max, s_max, v_max)),
+                cv2.inRange(hsv, (h_min, s_min, v_min), (179, s_max, v_max))
+            )
 
     def on_image(self, msg):
-        # TODO 4: converter a mensagem em imagem BGR do OpenCV com
-        #   self.bridge.imgmsg_to_cv2(msg, desired_encoding='bgr8'), e depois para HSV
-        #   com cv2.cvtColor(..., cv2.COLOR_BGR2HSV).
-        hsv = None
-        if hsv is None:
-            return   # remova estas duas linhas quando fizer o TODO 4
+        bgr = self.bridge.imgmsg_to_cv2(msg, desired_encoding='bgr8')
+        hsv = cv2.cvtColor(bgr, cv2.COLOR_BGR2HSV)
 
         k = int(self.get_parameter('kernel_size').value)
         kernel = np.ones((k, k), np.uint8)
@@ -71,15 +69,16 @@ class ColorMasks(Node):
                 continue
             mask = self.mascara(hsv, limites)
 
-            # TODO 5: limpar a máscara com cv2.morphologyEx: primeiro cv2.MORPH_OPEN
-            #   (apaga pontinhos soltos), depois cv2.MORPH_CLOSE (fecha furos), com kernel.
+            mask = cv2.morphologyEx(mask, cv2.MORPH_OPEN, kernel)
+            mask = cv2.morphologyEx(mask, cv2.MORPH_CLOSE, kernel)
 
-            # TODO 6: publicar a máscara em self.mask_pubs[cor], convertida com
-            #   self.bridge.cv2_to_imgmsg(mask, encoding='mono8') e com o mesmo header de msg.
-            #   O header igual (mesmo instante) é o que a Aula 5 usa para casar imagem e máscaras.
+            mask_msg = self.bridge.cv2_to_imgmsg(mask, encoding='mono8')
+            mask_msg.header = msg.header
+            self.mask_pubs[cor].publish(mask_msg)
 
-            # TODO 7 (extensão): contar os pixels brancos da máscara com cv2.countNonZero
-            #   e guardar em pixels o texto f'{cor}: {n} px' quando n > 0.
+            n = cv2.countNonZero(mask)
+            if n > 0:
+                pixels.append(f'{cor}: {n} px')
 
         if pixels:
             self.get_logger().info('vejo ' + ', '.join(pixels), throttle_duration_sec=2.0)
