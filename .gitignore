@@ -203,3 +203,6 @@ qtcreator-*
 COLCON_IGNORE
 AMENT_IGNORE
 
+
+# X11: DISPLAY/cookie atuais do host, gravados por .devcontainer/x11-init.sh
+.x11/

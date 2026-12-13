@@ -74,3 +74,12 @@ RUN echo "source /opt/ros/jazzy/setup.bash" >> ~/.bashrc \
     && echo "source /usr/share/colcon_cd/function/colcon_cd.sh" >> ~/.bashrc \
     && echo "export _colcon_cd_root=/opt/ros/jazzy/" >> ~/.bashrc \
     && echo "source /usr/share/colcon_argcomplete/hook/colcon-argcomplete.bash" >> ~/.bashrc
+
+# X11 (rviz, gazebo, rqt...): .devcontainer/x11-init.sh roda no host a cada abertura do
+# contêiner e grava em .x11/ o DISPLAY atual do host e o cookie de acesso. Isso sobrepõe o
+# DISPLAY congelado na criação do contêiner (environment do docker-compose).
+RUN printf '%s\n' \
+      'if [ -r ~/workshop_ws/src/.x11/display ]; then' \
+      '  export DISPLAY="$(cat ~/workshop_ws/src/.x11/display)"' \
+      '  [ -r ~/workshop_ws/src/.x11/xauth ] && export XAUTHORITY=~/workshop_ws/src/.x11/xauth' \
+      'fi' >> ~/.bashrc
